@@ -2,6 +2,9 @@
 
 ## T3 Code
 
+Portions of the Wrapped UI, provider SVG paths, slide choreography, share card renderer, and report
+aggregation are adapted from T3 Code (https://github.com/pingdotgg/t3code).
+
 MIT License
 
 Copyright (c) 2026 T3 Tools Inc.
