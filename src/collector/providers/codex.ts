@@ -14,6 +14,7 @@ interface CodexLine {
     readonly turn_id?: string;
     readonly model?: string;
     readonly source?: unknown;
+    readonly originator?: string;
     readonly thread_source?: string;
     readonly parent_thread_id?: string;
     readonly timestamp?: string;
@@ -59,6 +60,7 @@ export function collectCodex(builder: HistoryBuilder): {
     let rolloutId = fallbackId;
     let parentThreadId: string | null = null;
     let isSubagent = false;
+    let isAutomated = false;
     let activeTurn = "";
     const models = new Map<string, string>();
     const pending: Array<{ at: number; turn: string; text: string; id: string | undefined }> = [];
@@ -82,6 +84,8 @@ export function collectCodex(builder: HistoryBuilder): {
           rolloutId = entry.payload.id || entry.payload.session_id || rolloutId;
           launchedAt = Date.parse(entry.payload.timestamp || entry.timestamp || "");
           const src = entry.payload.source;
+          // `codex exec` and the Claude Code plugin send prompts nobody typed.
+          isAutomated = src === "exec" || entry.payload.originator === "Claude Code";
           if (entry.payload.thread_source === "guardian_review" || isAutoReview(entry.payload.model)) continue rollout;
           if (entry.payload.thread_source === "subagent") isSubagent = true;
           if (src && typeof src === "object" && "subagent" in src) {
@@ -99,6 +103,8 @@ export function collectCodex(builder: HistoryBuilder): {
         // ignore
       }
     }
+
+    if (isAutomated && !isSubagent) continue;
 
     const threadId = `codex:${rolloutId}`;
 

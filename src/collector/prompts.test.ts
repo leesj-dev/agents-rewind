@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { HistoryBuilder } from "./builder.ts";
+import { collectAntigravity } from "./providers/antigravity.ts";
 import { collectClaude } from "./providers/claude.ts";
 import { collectCodex } from "./providers/codex.ts";
 import { buildWrappedReport } from "../shared/wrappedReport.ts";
@@ -78,13 +80,19 @@ test("civil midnight for activity and spend, fixed UTC boundaries for T3", () =>
     b.addPrompt({ threadId: "t", at: midnight + i, driver: "codex" });
   }
   b.addUsage("codex", "t", "gpt-5", midnight, 1, 40);
+  // Only the two turns that end inside the window overlap for the ranking.
+  for (const [i, at] of [COMPARED_FROM_MS - 1, COMPARED_FROM_MS, COMPARED_UNTIL_MS - 1, COMPARED_UNTIL_MS].entries()) {
+    for (let n = 0; n < 50 + i; n++) b.addTurn(`t${n}`, at - 1000, at);
+  }
   for (const at of [COMPARED_FROM_MS - 1, COMPARED_FROM_MS, COMPARED_UNTIL_MS - 1, COMPARED_UNTIL_MS]) {
     b.addUsage("codex", "t", "gpt-5", at, 1, 2);
   }
   const r = buildWrappedReport([b.build().history], "UTC");
-  assert.deepEqual(r.daily, [{ day: "2026-06-30", prompts: 10 }, { day: "2026-07-01", prompts: 10 }]);
   assert.equal(r.spend?.recentUsd, 4);
+  assert.deepEqual(r.daily, [{ day: "2026-06-30", prompts: 10 }, { day: "2026-07-01", prompts: 10 }]);
   assert.equal(r.spend?.peakDay?.day, "2026-07-01");
+  assert.equal(r.peakAgents, 105);
+  assert.equal(r.rankings.find(({ stat }) => stat === "agentsAtOnce")?.value, 52);
 });
 
 test("keeps new prompts in a continuation with the same rollout ID", () => {
@@ -110,6 +118,63 @@ test("keeps new prompts in a continuation with the same rollout ID", () => {
   } finally {
     if (old === undefined) delete process.env.CODEX_HOME;
     else process.env.CODEX_HOME = old;
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("leaves out prompts that programs and other agents sent", async () => {
+  const home = mkdtempSync(join(tmpdir(), "rewind-"));
+  const old = [process.env.CODEX_HOME, process.env.CLAUDE_CONFIG_DIR];
+  const start = "2026-12-01T00:00:00Z";
+  const end = "2026-12-01T00:00:30Z";
+  const write = (path: string, rows: object[]) => {
+    mkdirSync(join(home, path, ".."), { recursive: true });
+    writeFileSync(join(home, path), rows.map(row => JSON.stringify(row)).join("\n"));
+  };
+  try {
+    process.env.CODEX_HOME = process.env.CLAUDE_CONFIG_DIR = home;
+    for (const [id, meta] of Object.entries({
+      typed: { source: "vscode", originator: "Codex Desktop" },
+      exec: { source: "exec", originator: "codex_exec" },
+      plugin: { source: "vscode", originator: "Claude Code" },
+    })) {
+      write(`sessions/${id}.jsonl`, [
+        { type: "session_meta", timestamp: start, payload: { id, ...meta } },
+        { type: "event_msg", timestamp: start, payload: { type: "task_started", turn_id: id } },
+        { type: "event_msg", timestamp: start, payload: { type: "user_message", message: "hi" } },
+        { type: "event_msg", timestamp: end, payload: { type: "task_complete", turn_id: id } },
+      ]);
+    }
+    for (const entrypoint of ["cli", "sdk-cli", "sdk-ts"]) {
+      write(`projects/p/${entrypoint}.jsonl`, [
+        { type: "user", uuid: entrypoint, entrypoint, timestamp: start, message: { content: "hi" } },
+        { type: "assistant", entrypoint, timestamp: end, message: { model: "claude-opus-5-5" } },
+      ]);
+    }
+    for (const id of ["typed", "orphan", "child"]) {
+      write(`.gemini/antigravity/brain/${id}/transcript.jsonl`, [
+        { type: "USER_INPUT", source: "USER_EXPLICIT", created_at: start, content: "hi" },
+        { type: "PLANNER_RESPONSE", created_at: end },
+      ]);
+    }
+    const db = new DatabaseSync(join(home, ".gemini/antigravity/conversation_summaries.db"));
+    db.exec(`CREATE TABLE conversation_summaries(conversation_id TEXT, parent_conversation_id TEXT, agent_name TEXT);
+      INSERT INTO conversation_summaries VALUES ('typed','',''),('orphan','','self'),('child','typed','self')`);
+    db.close();
+    const builder = new HistoryBuilder();
+    const warnings: string[] = [];
+    assert.equal(collectCodex(builder).prompts, 1);
+    assert.equal(collectClaude(builder).prompts, 2);
+    assert.equal((await collectAntigravity(builder, warnings, home)).prompts, 1);
+    const { history } = builder.build();
+    assert.deepEqual(warnings, []);
+    assert.equal(history.turns.length, 4);
+    assert.equal(history.tasks.length, 1);
+  } finally {
+    for (const [i, key] of ["CODEX_HOME", "CLAUDE_CONFIG_DIR"].entries()) {
+      if (old[i] === undefined) delete process.env[key];
+      else process.env[key] = old[i];
+    }
     rmSync(home, { recursive: true, force: true });
   }
 });

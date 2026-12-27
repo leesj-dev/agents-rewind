@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 
 import { collectLocalMachine } from "../collector/index.ts";
 import type { WrappedMachinePayload } from "../shared/types.ts";
+import { parsePayload } from "./payload.ts";
 import { collectRemoteSsh, parseSshTarget, type SshTarget } from "./ssh.ts";
 
 interface CliOptions {
@@ -42,27 +43,35 @@ function parseArgs(argv: ReadonlyArray<string>): CliOptions {
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]!;
+    const value = () => {
+      const next = argv[++i];
+      if (!next || next.startsWith("--")) throw new Error(`${arg} needs a value. See --help.`);
+      return next;
+    };
     if (arg === "-h" || arg === "--help") {
       showHelp = true;
-    } else if (arg === "--ssh" && argv[i + 1]) {
-      sshTargets.push(parseSshTarget(argv[++i]!));
-    } else if (arg === "--input" && argv[i + 1]) {
-      inputFiles.push(argv[++i]!);
+    } else if (arg === "--ssh") {
+      sshTargets.push(parseSshTarget(value()));
+    } else if (arg === "--input") {
+      inputFiles.push(value());
     } else if (arg === "--no-local") {
       includeLocal = false;
-    } else if (arg === "--label" && argv[i + 1]) {
-      localLabel = argv[++i];
-    } else if (arg === "--port" && argv[i + 1]) {
-      const parsed = Number.parseInt(argv[++i]!, 10);
-      if (Number.isFinite(parsed) && parsed > 0 && parsed < 65536) port = parsed;
+    } else if (arg === "--label") {
+      localLabel = value();
+    } else if (arg === "--port") {
+      const raw = value();
+      port = Number(raw);
+      if (!/^\d+$/.test(raw) || port < 1 || port > 65535) throw new Error(`Invalid port: ${raw}`);
     } else if (arg === "--no-open") {
       openBrowser = false;
     } else if (arg === "--offline") {
       offline = true;
     } else if (arg === "--json") {
       jsonOut = "stdout";
-    } else if (arg === "--out" && argv[i + 1]) {
-      jsonOut = argv[++i];
+    } else if (arg === "--out") {
+      jsonOut = value();
+    } else {
+      throw new Error(`Unknown option: ${arg}. See --help.`);
     }
   }
 
@@ -100,19 +109,19 @@ Options:
 }
 
 function loadInputFile(filePath: string): WrappedMachinePayload[] {
-  const parsed = JSON.parse(fs.readFileSync(filePath, "utf8")) as
-    | WrappedMachinePayload
-    | { readonly machines?: ReadonlyArray<WrappedMachinePayload> };
+  const parsed: unknown = JSON.parse(fs.readFileSync(filePath, "utf8"));
   if (parsed && typeof parsed === "object" && "machines" in parsed && Array.isArray(parsed.machines)) {
-    return [...parsed.machines];
+    return parsed.machines.map(parsePayload);
   }
-  return [parsed as WrappedMachinePayload];
+  return [parsePayload(parsed)];
 }
 
-async function gatherAll(opts: CliOptions): Promise<{
+interface GatherResult {
   readonly machines: WrappedMachinePayload[];
   readonly statuses: MachineStatus[];
-}> {
+}
+
+async function gatherAll(opts: CliOptions): Promise<GatherResult> {
   const machines: WrappedMachinePayload[] = [];
   const statuses: MachineStatus[] = [];
 
@@ -202,6 +211,12 @@ const MIME_TYPES: Readonly<Record<string, string>> = {
   ".woff2": "font/woff2",
 };
 
+function isLocalUrl(url: string): boolean {
+  return (
+    URL.canParse(url) && ["127.0.0.1", "localhost", "[::1]"].includes(new URL(url).hostname)
+  );
+}
+
 function findWebDistDir(): string | null {
   const here = path.dirname(fileURLToPath(import.meta.url));
   const candidates = [
@@ -252,51 +267,84 @@ async function main() {
     return;
   }
 
-  process.stderr.write("Scanning agent logs...\n");
-  let cached = await gatherAll(opts);
-  for (const status of cached.statuses) {
-    if (status.status === "ready") {
-      process.stderr.write(`  ✓ ${status.label} (${status.prompts ?? 0} prompts)\n`);
-    } else {
-      process.stderr.write(`  ✗ ${status.label}: ${status.error ?? "failed"}\n`);
-    }
-  }
+  let latest: GatherResult | undefined;
+  let pending: Promise<GatherResult> | undefined;
+  // Requests that arrive during a scan share it.
+  const scan = () =>
+    (pending ??= gatherAll(opts)
+      .then((result) => (latest = result))
+      .finally(() => {
+        pending = undefined;
+      }));
 
   const webDir = findWebDistDir();
-  const server = http.createServer(async (req, res) => {
-    const url = new URL(req.url ?? "/", `http://127.0.0.1:${opts.port}`);
-    if (url.pathname === "/api/wrapped") {
-      if (url.searchParams.get("refresh") === "1") {
-        cached = await gatherAll(opts);
+  const server = http.createServer((req, res) => {
+    const fail = (status: number, message: string) => {
+      if (!res.headersSent) res.writeHead(status, { "Content-Type": "text/plain; charset=utf-8" });
+      res.end(message);
+    };
+    handle(req, res, fail).catch(() => fail(500, "Internal error"));
+  });
+
+  async function handle(
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+    fail: (status: number, message: string) => void,
+  ) {
+    // The report holds prompt excerpts. Another site can point its own name at this address.
+    if (!isLocalUrl(`http://${req.headers.host ?? ""}`)) return fail(403, "Forbidden host");
+    const base = "http://127.0.0.1";
+    if (!URL.canParse(req.url ?? "/", base)) return fail(400, "Bad request");
+    const { pathname } = new URL(req.url ?? "/", base);
+
+    if (pathname === "/api/wrapped") {
+      const refresh = req.method === "POST";
+      if (refresh && req.headers.origin !== undefined && !isLocalUrl(req.headers.origin)) {
+        return fail(403, "Forbidden origin");
       }
+      const body = JSON.stringify(refresh ? await scan() : (latest ?? (await scan())));
       res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
-      res.end(JSON.stringify(cached));
+      res.end(body);
       return;
     }
 
-    if (!webDir) {
-      res.writeHead(500, { "Content-Type": "text/plain; charset=utf-8" });
-      res.end("Web UI build not found. Run `bun run build` or `bun run dev`.");
-      return;
-    }
+    if (!webDir) return fail(500, "Web UI build not found. Run `bun run build` or `bun run dev`.");
 
-    const relPath = url.pathname === "/" ? "index.html" : url.pathname.replace(/^\/+/, "");
+    const relPath = pathname === "/" ? "index.html" : pathname.replace(/^\/+/, "");
     const safePath = path.resolve(webDir, relPath);
     const target =
-      safePath.startsWith(webDir) && fs.existsSync(safePath) && fs.statSync(safePath).isFile()
+      safePath.startsWith(webDir + path.sep) && fs.existsSync(safePath) && fs.statSync(safePath).isFile()
         ? safePath
         : path.join(webDir, "index.html");
 
     const ext = path.extname(target);
     res.writeHead(200, { "Content-Type": MIME_TYPES[ext] ?? "application/octet-stream" });
     fs.createReadStream(target).pipe(res);
+  }
+
+  // Take the port first, so a conflict shows before a long scan.
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", (err: NodeJS.ErrnoException) =>
+      reject(
+        err.code === "EADDRINUSE"
+          ? new Error(`Port ${opts.port} is already in use. Choose another with --port.`)
+          : err,
+      ),
+    );
+    server.listen(opts.port, "127.0.0.1", resolve);
   });
 
-  server.listen(opts.port, "127.0.0.1", () => {
-    const url = `http://127.0.0.1:${opts.port}`;
-    process.stderr.write(`\nAgents Rewind ready at ${url}\nPress Ctrl+C to stop.\n`);
-    if (opts.openBrowser) openUrl(url);
-  });
+  process.stderr.write("Scanning agent logs...\n");
+  for (const status of (await scan()).statuses) {
+    if (status.status === "ready") {
+      process.stderr.write(`  ✓ ${status.label} (${status.prompts ?? 0} prompts)\n`);
+    } else {
+      process.stderr.write(`  ✗ ${status.label}: ${status.error ?? "failed"}\n`);
+    }
+  }
+  const url = `http://127.0.0.1:${opts.port}`;
+  process.stderr.write(`\nAgents Rewind ready at ${url}\nPress Ctrl+C to stop.\n`);
+  if (opts.openBrowser) openUrl(url);
 }
 
 main().catch((err: unknown) => {

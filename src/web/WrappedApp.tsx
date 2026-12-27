@@ -51,7 +51,7 @@ export function WrappedApp() {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch(refresh ? "/api/wrapped?refresh=1" : "/api/wrapped");
+      const res = await fetch("/api/wrapped", { method: refresh ? "POST" : "GET" });
       if (!res.ok) throw new Error(`Server returned ${res.status}`);
       const json = (await res.json()) as WrappedApiResponse;
       setData(json);

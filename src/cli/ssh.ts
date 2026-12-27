@@ -6,6 +6,7 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import type { WrappedMachinePayload } from "../shared/types.ts";
+import { parsePayload } from "./payload.ts";
 
 export interface SshTarget {
   readonly host: string;
@@ -132,7 +133,7 @@ export async function collectRemoteSsh(
       }
       const stdout = Buffer.concat(stdoutChunks).toString("utf8").trim();
       try {
-        const payload = JSON.parse(stdout) as WrappedMachinePayload;
+        const payload = parsePayload(JSON.parse(stdout));
         if (target.label && payload.label !== target.label) {
           resolve({ ...payload, label: target.label });
         } else {
@@ -141,7 +142,7 @@ export async function collectRemoteSsh(
       } catch (err) {
         reject(
           new Error(
-            `Invalid JSON from ${target.host}: ${err instanceof Error ? err.message : String(err)}`,
+            `Invalid report from ${target.host}: ${err instanceof Error ? err.message : String(err)}`,
           ),
         );
       }

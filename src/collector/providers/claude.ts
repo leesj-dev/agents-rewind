@@ -15,6 +15,8 @@ interface ClaudeLine {
   readonly origin?: { readonly kind?: string };
   readonly attachment?: { readonly origin?: { readonly kind?: string }; readonly type?: string; readonly prompt?: string | ReadonlyArray<ClaudeContentBlock> };
   readonly type?: string;
+  /** "sdk-cli" is `claude -p`. Apps built on the SDK can still pass on typed prompts. */
+  readonly entrypoint?: string;
   readonly timestamp?: string;
   readonly sessionId?: string;
   readonly sessions?: ReadonlyArray<{ type?: string; id?: string; via?: string }>;
@@ -127,6 +129,7 @@ export function collectClaude(builder: HistoryBuilder): {
       readonly sourceId: string | undefined;
       readonly text: string;
       readonly untyped: boolean;
+      readonly automated: boolean;
       model: string | null;
       endedAt: number;
     }> = [];
@@ -171,6 +174,7 @@ export function collectClaude(builder: HistoryBuilder): {
           sourceId: entry.forkedFrom?.messageUuid || entry.uuid || entry.message?.id,
           text: extracted.text,
           untyped: extracted.untyped,
+          automated: entry.entrypoint === "sdk-cli" && entry.origin?.kind !== "human",
           model: null,
           endedAt: at,
         });
@@ -204,6 +208,7 @@ export function collectClaude(builder: HistoryBuilder): {
     if (pendingPrompts.length > 0) {
       let addedAnyPrompt = false;
       for (const prompt of pendingPrompts) {
+        if (prompt.automated) continue;
         const promptThread = prompt.originalSession ? "claude:" + prompt.originalSession : threadId;
         if (!prompt.untyped) {
           builder.setThreadTitle(promptThread, cleanThreadTitle(prompt.text));

@@ -23,18 +23,30 @@ function extractUserRequest(content: string | undefined): string {
   return (match ? match[1]! : content).trim();
 }
 
-async function readParents(file: string, warnings: string[]) {
+interface Summaries {
+  readonly parents: ReadonlyMap<string, string>;
+  /** Conversations another agent started, including those whose parent was not recorded. */
+  readonly spawned: ReadonlySet<string>;
+}
+
+async function readSummaries(file: string, warnings: string[]): Promise<Summaries> {
   const parents = new Map<string, string>();
-  if (!existsSync(file)) return parents;
+  const spawned = new Set<string>();
+  if (!existsSync(file)) return { parents, spawned };
   try {
     const { DatabaseSync } = await import("node:sqlite");
     const db = new DatabaseSync(file, { readOnly: true });
     try {
-      const rows = db.prepare("SELECT conversation_id, parent_conversation_id FROM conversation_summaries WHERE parent_conversation_id <> ''").all();
+      // Older databases do not name the agent.
+      const named = db.prepare("PRAGMA table_info(conversation_summaries)").all().some((c) => c.name === "agent_name");
+      const agent = named ? "agent_name" : "''";
+      const rows = db.prepare(`SELECT conversation_id, parent_conversation_id, ${agent} AS agent
+        FROM conversation_summaries WHERE parent_conversation_id <> '' OR ${agent} <> ''`).all();
       for (const row of rows) {
         const id = String(row.conversation_id);
-        const parent = String(row.parent_conversation_id);
-        if (id !== parent) parents.set(id, parent);
+        const parent = String(row.parent_conversation_id ?? "");
+        if (parent && id !== parent) parents.set(id, parent);
+        if (row.agent) spawned.add(id);
       }
     } finally {
       db.close();
@@ -42,7 +54,7 @@ async function readParents(file: string, warnings: string[]) {
   } catch {
     warnings.push("Antigravity delegation metadata unavailable.");
   }
-  return parents;
+  return { parents, spawned };
 }
 
 export async function collectAntigravity(builder: HistoryBuilder, warnings: string[] = [], home = os.homedir()): Promise<{
@@ -67,7 +79,7 @@ export async function collectAntigravity(builder: HistoryBuilder, warnings: stri
   let promptsCount = 0;
 
   for (const { driver, brainDir } of sources) {
-    const parents = await readParents(path.join(brainDir, "..", "conversation_summaries.db"), warnings);
+    const { parents, spawned } = await readSummaries(path.join(brainDir, "..", "conversation_summaries.db"), warnings);
     const files = walkFiles([brainDir], (name) => name === "transcript.jsonl");
     for (const filePath of files) {
       const raw = readMaybeZstdText(filePath);
@@ -75,6 +87,7 @@ export async function collectAntigravity(builder: HistoryBuilder, warnings: stri
 
       const rel = path.relative(brainDir, filePath);
       const convId = rel.split(path.sep)[0] || path.basename(path.dirname(filePath));
+      if (spawned.has(convId) && !parents.has(convId)) continue;
       const threadId = `${driver}:${convId}`;
 
       const lines = raw.split("\n");

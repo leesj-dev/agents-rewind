@@ -7,10 +7,10 @@ A local 2026 year in review for AI coding agents. Compare usage across machines,
 Use Node.js 22.15+ with npm. Run the following command from a terminal.
 
 ```sh
-npx -y https://github.com/leesj-dev/agents-rewind/releases/latest/download/agents-rewind.tgz
+npx -y https://github.com/leesj-dev/agents-rewind/releases/download/v0.1.1/agents-rewind.tgz
 ```
 
-The package comes directly from GitHub Releases. It includes precompiled usage engines for macOS and Linux (arm64 and x64) and Windows (x64). No separate Rust or Bun installation is needed. The default command opens a local browser page. Stop the server with Ctrl+C. Append `--help` for options.
+The package comes directly from GitHub Releases. It includes precompiled usage engines for macOS and Linux (arm64 and x64) and Windows (x64). No separate Rust or Bun installation is needed. The default command opens a local browser page. Stop the server with Ctrl+C. Append `--help` for options. npx caches packages by URL, so use the URL of a newer version to update.
 
 ## Coverage
 
@@ -22,6 +22,7 @@ The story requires at least 20 prompts. Use `--json` to export usage even with f
 - Activity uses local transcripts. Claude Code, Codex, Antigravity (including CLI), Aside, DeepSeek Harness, Gemini CLI, Cursor IDE, Qwen Code, Hermes Agent (JSONL), Cline (CLI and extension), Roo Code, Kilo Code (legacy extension), OpenCode, Pi, Oh My Pi, Kimchi, Senpi, Prime Agent and OpenClaw have readers. OpenClaw supports legacy JSONL, OpenCode uses its SQLite store, and Cursor reads timestamped bubbles from the local IDE database, including chunked conversation headers. Cursor CLI and undated bubbles are excluded from activity. VS Code extensions use the initial task and explicit user feedback in ui_messages.json. Coverage depends on the installed version, storage location and available history. Usage-only records never create prompts.
 - Codex automatic reviews (codex-auto-review) are excluded from activity, tokens and cost.
 - Conversation counts require at least one qualifying prompt. Slash commands, identified child sessions and explicitly imported Codex turns are excluded. Unknown models count toward prompt totals and appear separately. The main model slide ranks days won.
+- Only prompts a person could have typed count as activity. `codex exec`, Codex threads started by the Claude Code plugin, `claude -p` and Antigravity conversations started by another agent are left out of prompts, conversations and concurrent requests. Their tokens and cost still count. Antigravity CLI does not record whether `agy -p` was used, so those runs remain included.
 - Delegations count identifiable child sessions once per client from Claude logs, Codex spawn metadata, Antigravity summaries, Aside child starts and OpenCode parent links. A missing parent, missing log or unreadable database can leave gaps. The flow chart shows frequent pairs of distinct known models. Request durations and peak overlap are estimates, including possible queue time. Concurrent requests add to total hours.
 - T3 Code percentiles use the original reference window (Nov 22 through Dec 21 UTC). Only those comparisons use the 06:00 activity-day boundary and the two-second busiest-day filter. They are estimates because the local clients record activity differently.
 - The engine deduplicates events within each machine. For mirrored threads the report takes the largest recorded spend per model and client, assuming one copy contains the other.
@@ -29,8 +30,8 @@ The story requires at least 20 prompts. Use `--json` to export usage even with f
 ## SSH and JSON
 
 ```sh
-npx -y https://github.com/leesj-dev/agents-rewind/releases/latest/download/agents-rewind.tgz --ssh macmini --offline --out rewind-2026.local.json
-npx -y https://github.com/leesj-dev/agents-rewind/releases/latest/download/agents-rewind.tgz --no-local --input rewind-2026.local.json
+npx -y https://github.com/leesj-dev/agents-rewind/releases/download/v0.1.1/agents-rewind.tgz --ssh macmini --offline --out rewind-2026.local.json
+npx -y https://github.com/leesj-dev/agents-rewind/releases/download/v0.1.1/agents-rewind.tgz --no-local --input rewind-2026.local.json
 ```
 
 SSH sends the collector and native helper to a temporary directory on a matching OS and CPU. The remote host needs Node.js or Bun. For a different architecture install the matching helper at `~/.local/bin/wrapped-engine` on the remote host. A failed machine appears in the status list and causes a nonzero exit for JSON export.
