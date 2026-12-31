@@ -40,7 +40,7 @@ JSON and SSH omit prompt titles. Reports still contain machine labels, thread id
 
 ## Build from source
 
-Use Bun, Node.js and rustup. The engine toolchain file selects Rust 1.98. The engine reads the shared `usage-core` crate from a folder next to this repository, and Cargo downloads the revision of [tokscale-core](https://github.com/junhoyeo/tokscale) that it pins. `usage-core` holds the pricing rules and event normalization code shared with CrossBar and Chronicles. agentsview is useful for comparing results independently and is never invoked by the collector.
+Use Bun, Node.js and rustup. The engine toolchain file selects Rust 1.98. The engine pins a commit of the shared [`usage-core`](https://github.com/leesj-dev/usage-core) crate, and Cargo downloads it along with the revision of [tokscale-core](https://github.com/junhoyeo/tokscale) that it pins. `usage-core` holds the pricing rules and event normalization code shared with CrossBar and Chronicles. agentsview is useful for comparing results independently and is never invoked by the collector.
 
 ```sh
 bun install --frozen-lockfile
