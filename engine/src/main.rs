@@ -1,6 +1,6 @@
 use clap::Parser;
-use wrapped_engine::report;
 use std::io::{self, Write};
+use wrapped_engine::report;
 
 #[derive(Parser)]
 struct Cli {
@@ -10,9 +10,10 @@ struct Cli {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut options = Cli::parse().options;
+    options.without_copilot = true;
     options.enable_all_local();
     if options.list_clients {
-        println!("{}", serde_json::to_string(&report::clients())?);
+        println!("{}", serde_json::to_string(&options.available_clients())?);
         return Ok(());
     }
     let scan = wrapped_engine::scan(&options)?;
