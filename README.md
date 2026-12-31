@@ -7,7 +7,7 @@ A local 2026 year in review for AI coding agents. Compare usage across machines,
 Use Node.js 22.15+ with npm. Run the following command from a terminal.
 
 ```sh
-npx -y https://github.com/leesj-dev/agents-rewind/releases/download/v0.1.1/agents-rewind.tgz
+npx -y https://github.com/leesj-dev/agents-rewind/releases/download/v0.1.2/agents-rewind.tgz
 ```
 
 The package comes directly from GitHub Releases. It includes precompiled usage engines for macOS and Linux (arm64 and x64) and Windows (x64). No separate Rust or Bun installation is needed. The default command opens a local browser page. Stop the server with Ctrl+C. Append `--help` for options. npx caches packages by URL, so use the URL of a newer version to update.
@@ -30,8 +30,8 @@ The story requires at least 20 prompts. Use `--json` to export usage even with f
 ## SSH and JSON
 
 ```sh
-npx -y https://github.com/leesj-dev/agents-rewind/releases/download/v0.1.1/agents-rewind.tgz --ssh macmini --offline --out rewind-2026.local.json
-npx -y https://github.com/leesj-dev/agents-rewind/releases/download/v0.1.1/agents-rewind.tgz --no-local --input rewind-2026.local.json
+npx -y https://github.com/leesj-dev/agents-rewind/releases/download/v0.1.2/agents-rewind.tgz --ssh macmini --offline --out rewind-2026.local.json
+npx -y https://github.com/leesj-dev/agents-rewind/releases/download/v0.1.2/agents-rewind.tgz --no-local --input rewind-2026.local.json
 ```
 
 SSH sends the collector and native helper to a temporary directory on a matching OS and CPU. The remote host needs Node.js or Bun. For a different architecture install the matching helper at `~/.local/bin/wrapped-engine` on the remote host. A failed machine appears in the status list and causes a nonzero exit for JSON export.
